@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+<title>Xem vị trí</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<style>
+  html, body { margin: 0; height: 100%; font-family: system-ui, -apple-system, Roboto, Arial, sans-serif; }
+  #map { position: absolute; inset: 0; }
+  #bar {
+    position: absolute; top: 10px; left: 10px; right: 10px; z-index: 1000;
+    background: rgba(255,255,255,.95); border-radius: 14px; padding: 12px 14px;
+    box-shadow: 0 2px 10px rgba(0,0,0,.2);
+  }
+  #name { font-size: 19px; font-weight: 700; }
+  #info { font-size: 14px; color: #444; margin-top: 2px; }
+  #info.stale { color: #c62828; }
+  #err { color: #c62828; }
+  .credit { position: absolute; bottom: 4px; right: 6px; z-index: 1000; font-size: 11px; color: #666;
+            background: rgba(255,255,255,.8); padding: 1px 5px; border-radius: 6px; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="bar">
+  <div id="name">Đang kết nối…</div>
+  <div id="info"></div>
+</div>
+<div class="credit">© OpenStreetMap</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+(function () {
+  // Đọc tham số từ #t=<token>&db=<url firebase>
+  var h = location.hash.replace(/^#/, "");
+  var p = {};
+  h.split("&").forEach(function (kv) {
+    var i = kv.indexOf("=");
+    if (i > 0) p[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1));
+  });
+  var token = p.t, db = (p.db || "").replace(/\/+$/, "");
+  var nameEl = document.getElementById("name");
+  var infoEl = document.getElementById("info");
+
+  if (!token || !db) {
+    nameEl.textContent = "Link không hợp lệ";
+    infoEl.innerHTML = '<span id="err">Thiếu thông tin trong đường link.</span>';
+    return;
+  }
+  var url = db + "/public/" + token + ".json";
+
+  var map = L.map("map", { zoomControl: true }).setView([16.0, 106.0], 5);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19, attribution: ""
+  }).addTo(map);
+
+  var marker = null, circle = null, firstFix = true;
+
+  function ago(t) {
+    var m = Math.floor((Date.now() - t) / 60000);
+    if (m < 1) return "vừa xong";
+    if (m < 60) return m + " phút trước";
+    var h = Math.floor(m / 60);
+    if (h < 24) return h + " giờ " + (m % 60) + " phút trước";
+    var d = new Date(t);
+    return "lúc " + ("0"+d.getDate()).slice(-2) + "/" + ("0"+(d.getMonth()+1)).slice(-2) +
+           " " + ("0"+d.getHours()).slice(-2) + ":" + ("0"+d.getMinutes()).slice(-2);
+  }
+
+  function show(d) {
+    if (!d || typeof d.lat !== "number" || typeof d.lng !== "number") {
+      nameEl.textContent = "Chưa có vị trí";
+      infoEl.innerHTML = "Người chia sẻ có thể đã tắt chia sẻ, hoặc máy đang mất mạng / tắt định vị.";
+      return;
+    }
+    var ll = [d.lat, d.lng];
+    if (!marker) {
+      marker = L.marker(ll).addTo(map);
+      circle = L.circle(ll, { radius: 10, color: "#e91e63", fillColor: "#e91e63", fillOpacity: .15 }).addTo(map);
+    } else {
+      marker.setLatLng(ll); circle.setLatLng(ll);
+    }
+    circle.setRadius(Math.max(5, d.acc || 10));
+    if (firstFix) { map.setView(ll, 17); firstFix = false; }
+
+    nameEl.textContent = d.name ? ("Vị trí: " + d.name) : "Vị trí";
+    var stale = (Date.now() - d.t) > 20 * 60000;
+    var s = "Cập nhật " + ago(d.t);
+    if (typeof d.bat === "number" && d.bat >= 0) s += " · Pin " + d.bat + "%";
+    if (typeof d.acc === "number") s += " · ±" + Math.round(d.acc) + " m";
+    if (stale) s += " · ⚠️ lâu chưa cập nhật";
+    infoEl.textContent = s;
+    infoEl.className = stale ? "stale" : "";
+  }
+
+  function poll() {
+    fetch(url + "?_=" + Date.now(), { cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
+      .then(show)
+      .catch(function (e) {
+        nameEl.textContent = "Không kết nối được";
+        infoEl.innerHTML = '<span id="err">Lỗi tải vị trí (' + e + '). Kiểm tra lại đường link.</span>';
+      });
+  }
+
+  poll();
+  setInterval(poll, 8000);
+})();
+</script>
+</body>
+</html>
